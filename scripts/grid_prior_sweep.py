@@ -420,6 +420,62 @@ def run_centre_scan(model, dataset, args, catalogue):
     return source, len(centres) * len(args.fractions)
 
 
+def run_centre_plane_scan(model, dataset, args, catalogue):
+    """Scan a 2-D grid of prior-box centres ``(c0, c1)`` x width for a TWO-parameter
+    extension - the (w0, wa) landscape.
+
+    Mirrors :func:`run_centre_scan` but over both parameters jointly: at each width
+    ``f`` the box is homothetically contracted about the centre ``(c0, c1)``. The
+    LCDM-centred node ``(p0.centre, p1.centre)`` is the single valid evidential
+    slice; the surrounding plane is the bias/robustness cross-check (contracting
+    about a non-LCDM centre is not a valid test). One reweighting per node, no new
+    likelihood calls. Models without exactly two parameters are skipped.
+    """
+    spec = REGISTRY[model]
+    if len(spec.params) != 2:
+        print(f"[skip] {model} {dataset}: centre-plane is two-parameter only")
+        return None
+    p0, p1 = tuple(spec.params.values())
+    ctx, source, logf = _load_pair(model, dataset, args)
+    ext = ctx["ext"]
+
+    # Each axis spans its prior range with the LCDM nesting-point centre forced in,
+    # so the headline LCDM-centred column is always present.
+    c0s = np.unique(np.append(np.linspace(p0.low, p0.high, args.n_centres), p0.centre))
+    c1s = np.unique(np.append(np.linspace(p1.low, p1.high, args.n_centres), p1.centre))
+    n = 0
+    for c0 in c0s:
+        for c1 in c1s:
+            for f in args.fractions:
+                changes = {
+                    p0.column: {
+                        "base": {"type": "uniform", "min": p0.low, "max": p0.high},
+                        "new": shrink_uniform((p0.low, p0.high), f, float(c0)),
+                    },
+                    p1.column: {
+                        "base": {"type": "uniform", "min": p1.low, "max": p1.high},
+                        "new": shrink_uniform((p1.low, p1.high), f, float(c1)),
+                    },
+                }
+                log_r = prior_log_ratio(ext, changes)
+                m = _evaluate(ctx, log_r, logf)
+                catalogue.save(
+                    _cell(
+                        ctx,
+                        "centre_plane",
+                        {
+                            "c0": round(float(c0), 5),
+                            "c1": round(float(c1), 5),
+                            "fraction": round(float(f), 5),
+                        },
+                        m,
+                        log_r,
+                    )
+                )
+                n += 1
+    return source, n
+
+
 def _expected_centre_scan_ids(model, dataset, args, base_model):
     """Return the cell_ids a centre-scan pair *should* write, or None if N/A.
 
@@ -470,6 +526,55 @@ def _centre_scan_complete(model, dataset, args, catalogue):
         # A shard left truncated by a kill (the write is atomic now, but an older
         # run may predate that) is treated as incomplete, so the pair is re-run and
         # save() rewrites it cleanly rather than the resume task crashing here.
+        return False
+    if summary.empty or "cell_id" not in summary.columns:
+        return False
+    return expected <= set(summary["cell_id"].astype(str))
+
+
+def _expected_centre_plane_ids(model, dataset, args, base_model):
+    """Cell_ids a centre-*plane* pair should write, or None for a non-2-param model.
+
+    Mirrors :func:`run_centre_plane_scan`'s ``(c0, c1, fraction)`` grid and rounding
+    exactly, from the spec and CLI args alone (no chains), so a resume can judge a
+    shard complete for free.
+    """
+    spec = REGISTRY[model]
+    if len(spec.params) != 2:
+        return None
+    p0, p1 = tuple(spec.params.values())
+    c0s = np.unique(np.append(np.linspace(p0.low, p0.high, args.n_centres), p0.centre))
+    c1s = np.unique(np.append(np.linspace(p1.low, p1.high, args.n_centres), p1.centre))
+    ids = set()
+    for c0 in c0s:
+        for c1 in c1s:
+            for f in args.fractions:
+                params = {
+                    "c0": round(float(c0), 5),
+                    "c1": round(float(c1), 5),
+                    "fraction": round(float(f), 5),
+                }
+                ids.add(
+                    Cell(
+                        model=model,
+                        base_model=base_model,
+                        dataset=dataset,
+                        prior_method="centre_plane",
+                        prior_params=params,
+                        estimator="is_ratio",
+                    ).cell_id()
+                )
+    return ids
+
+
+def _centre_plane_complete(model, dataset, args, catalogue):
+    """True iff every expected centre-plane cell is already in the shard."""
+    expected = _expected_centre_plane_ids(model, dataset, args, args.base_model)
+    if not expected:
+        return False
+    try:
+        summary = catalogue.load_summary()
+    except Exception:
         return False
     if summary.empty or "cell_id" not in summary.columns:
         return False
@@ -564,16 +669,23 @@ def main():
     for model, dataset in pairs:
         shard = None if args.task_index is None else f"{model}__{dataset}"
         catalogue = Catalogue(cat_root, shard=shard)
-        if (
-            args.skip_existing
-            and args.centre_scan
-            and _centre_scan_complete(model, dataset, args, catalogue)
-        ):
-            print(f"[skip-existing] {model:10s} {dataset:55s} already complete")
-            continue
+        two_param = len(REGISTRY[model].params) == 2
+        if args.skip_existing and args.centre_scan:
+            done = (
+                _centre_plane_complete(model, dataset, args, catalogue)
+                if two_param
+                else _centre_scan_complete(model, dataset, args, catalogue)
+            )
+            if done:
+                print(f"[skip-existing] {model:10s} {dataset:55s} already complete")
+                continue
         try:
             if args.centre_scan:
-                result = run_centre_scan(model, dataset, args, catalogue)
+                result = (
+                    run_centre_plane_scan(model, dataset, args, catalogue)
+                    if two_param
+                    else run_centre_scan(model, dataset, args, catalogue)
+                )
                 if result is not None:
                     source, n = result
                     print(f"[ok] {model:10s} {dataset:55s} [{source}] {n} scan nodes")
