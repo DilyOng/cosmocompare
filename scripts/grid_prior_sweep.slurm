@@ -47,6 +47,7 @@ python $HOME/cosmocompare_src/scripts/grid_prior_sweep.py \
     ${NFRAC:+--n-fractions $NFRAC} \
     ${CENTRESCAN:+--centre-scan} \
     ${NCENTRES:+--n-centres $NCENTRES} \
+    ${NOLOGF:+--no-logf} \
     ${SKIP:+--skip-existing} \
     --task-index ${SLURM_ARRAY_TASK_ID} \
-    --nsamples 1000 --n-bootstrap 1000 --n-mc 1000000 --seed 0
+    --nsamples 1000 --n-bootstrap ${NBOOT:-1000} --n-mc 1000000 --seed 0
