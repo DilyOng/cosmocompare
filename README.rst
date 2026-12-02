@@ -1,6 +1,6 @@
-===================================================================================
-cosmocompare: Bayesian model comparison by importance sampling of existing chains
-===================================================================================
+=======================================================================================
+cosmocompare: Bayesian model comparison and prior-sensitivity diagnostics for cosmology
+=======================================================================================
 
 :Author: Dily Duan Yi Ong
 :License: MIT
