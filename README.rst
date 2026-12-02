@@ -5,6 +5,7 @@ cosmocompare: Bayesian model comparison by importance sampling of existing chain
 :Author: Dily Duan Yi Ong
 :License: MIT
 :Homepage: https://github.com/DilyOng/cosmocompare
+:PyPI: https://pypi.org/project/cosmocompare/
 
 .. image:: https://img.shields.io/pypi/v/cosmocompare.svg
    :target: https://pypi.org/project/cosmocompare/
